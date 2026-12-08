@@ -1,0 +1,8 @@
+{
+  "name": "Remix Trem da Colheita",
+  "description": "Jogo idle relaxante de fazenda em pixel art com trem de carga, silos, fazendeiros e progressão contínua.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

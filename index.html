@@ -399,6 +399,8 @@
     .mkt-high { background: #468a44; }
     .mkt-norm { background: #8a7356; }
     .mkt-low { background: #b54534; }
+    .mkt-quota-active { background: #eaf4e6; color: #346932; border: 1px solid #8dbd89; }
+    .mkt-quota-done { background: #ece3d2; color: #75624c; border: 1px solid #cbb48f; }
 
     /* MENU INFERIOR */
     #bottomDock {
@@ -1723,13 +1725,13 @@
       const m = {};
       for (const c of CONFIG.CROPS) {
         if (c.id === 0) {
-          m[0] = { mode: "BOOM_DROP", highMult: 2.2, quotaT: 40, afterMult: 0.6 };
+          m[0] = { mode: "BOOM_NORM", highMult: 2.2, quotaT: 40, afterMult: 1.0 };
         } else if (c.id === 1) {
           m[1] = { mode: "BOOM_NORM", highMult: 2.5, quotaT: 80, afterMult: 1.0 };
         } else if (c.id === 2) {
           m[2] = { mode: "LOW", highMult: 0.5, quotaT: 0, afterMult: 0.5 };
         } else if (c.id % 3 === 0) {
-          m[c.id] = { mode: "BOOM_DROP", highMult: 2.6, quotaT: 45, afterMult: 0.55 };
+          m[c.id] = { mode: "BOOM_NORM", highMult: 2.6, quotaT: 45, afterMult: 1.0 };
         } else if (c.id % 3 === 1) {
           m[c.id] = { mode: "BOOM_NORM", highMult: 2.1, quotaT: 75, afterMult: 1.0 };
         } else {
@@ -1751,19 +1753,11 @@
 
       for (const c of CONFIG.CROPS) {
         const roll = rand();
-        if (roll < 0.38) {
-          const baseQ = c.id === 0 ? 40 : (c.id === 1 ? 75 : 50 + Math.floor(rand() * 25));
-          m[c.id] = {
-            mode: "BOOM_DROP",
-            highMult: Number((2.3 + rand() * 0.9).toFixed(2)),
-            quotaT: round5(baseQ * quotaScale),
-            afterMult: Number((0.45 + rand() * 0.2).toFixed(2))
-          };
-        } else if (roll < 0.72) {
-          const baseQ = c.id === 1 ? 80 : 55 + Math.floor(rand() * 35);
+        if (roll < 0.72) {
+          const baseQ = c.id === 0 ? 40 : (c.id === 1 ? 80 : 50 + Math.floor(rand() * 35));
           m[c.id] = {
             mode: "BOOM_NORM",
-            highMult: Number((1.8 + rand() * 0.7).toFixed(2)),
+            highMult: Number((1.8 + rand() * 1.1).toFixed(2)),
             quotaT: round5(baseQ * quotaScale),
             afterMult: 1.0
           };
@@ -1788,10 +1782,10 @@
         if (year % 2 === 0 || m[highCropId].mode === "LOW") {
           m[highCropId] = { mode: "LOW", highMult: 0.45, quotaT: 0, afterMult: 0.45 };
           m[lowCropId] = {
-            mode: "BOOM_DROP",
+            mode: "BOOM_NORM",
             highMult: 3.1,
             quotaT: round5((lowCropId === 0 ? 40 : 60) * quotaScale),
-            afterMult: 0.55
+            afterMult: 1.0
           };
         }
       }
@@ -1808,7 +1802,7 @@
       const starId = pool[year % pool.length];
 
       if (hazard === "heat") {
-        // Calor Extremo favorece Batata / frutas de verão com alta e cota até ~80t -> depois normal
+        // Calor Extremo favorece Batata / frutas de verão com alta e cota -> depois normal (1.0x)
         forecast[starId] = {
           mode: "BOOM_NORM",
           highMult: 2.8,
@@ -1825,21 +1819,21 @@
           climateNote: "Calor Extremo"
         };
       } else if (hazard === "cold") {
-        // Frio Extremo puxa Trigo / raízes e cria saturação pós-cota (ex: até 40t alto, acima baixo)
+        // Frio Extremo puxa Trigo / raízes com alta e cota -> depois normal (1.0x)
         forecast[starId] = {
-          mode: "BOOM_DROP",
+          mode: "BOOM_NORM",
           highMult: 3.0,
           quotaT: round5((starId === 0 ? 40 : 50) * quotaScale),
-          afterMult: 0.5,
+          afterMult: 1.0,
           climateNote: "Frio Extremo"
         };
         const wheatQuote = forecast[0];
         if (!wheatQuote || wheatQuote.mode === "LOW") {
           forecast[0] = {
-            mode: "BOOM_DROP",
+            mode: "BOOM_NORM",
             highMult: 2.6,
             quotaT: round5(40 * quotaScale),
-            afterMult: 0.55,
+            afterMult: 1.0,
             climateNote: "Frio Extremo"
           };
         }
@@ -1871,6 +1865,16 @@
         state.market = createInitialMarketState();
       }
       if (!state.market.soldThisYear) state.market.soldThisYear = {};
+      for (const map of [state.market.current, state.market.next]) {
+        if (!map) continue;
+        for (const k of Object.keys(map)) {
+          const entry = map[k];
+          if (entry && entry.quotaT > 0) {
+            entry.mode = "BOOM_NORM";
+            entry.afterMult = 1.0;
+          }
+        }
+      }
       if (!state.transport) state.transport = {};
       state.transport.cartUnlocked = !!state.transport.cartUnlocked;
       state.transport.tractorUnlocked = !!state.transport.tractorUnlocked;
@@ -1962,8 +1966,9 @@
       const q = (m && m[cropId]) ? m[cropId] : { mode: "NORMAL", highMult: 1.0, quotaT: 0, afterMult: 1.0 };
       const soldT = useNext ? 0 : ((state?.market?.soldThisYear && state.market.soldThisYear[cropId]) || 0);
       const inQuota = q.quotaT > 0 && soldT < q.quotaT;
-      const activeMult = q.quotaT > 0 ? (inQuota ? q.highMult : q.afterMult) : q.highMult;
-      return { ...q, soldT, inQuota, activeMult };
+      const postMult = q.quotaT > 0 ? 1.0 : q.afterMult;
+      const activeMult = q.quotaT > 0 ? (inQuota ? q.highMult : 1.0) : q.highMult;
+      return { ...q, afterMult: postMult, soldT, inQuota, activeMult };
     }
 
     function isSiloLocked(silo) {
@@ -3761,7 +3766,7 @@
         const fertMult = 1 + (item.fertilizerLv || 0) * 0.10;
         const quote = getCropQuote(item.cropId, false);
         const sold = state.market.soldThisYear[item.cropId] || 0;
-        const marketMult = quote.quotaT > 0 ? (sold < quote.quotaT ? quote.highMult : quote.afterMult) : quote.highMult;
+        const marketMult = quote.quotaT > 0 ? (sold < quote.quotaT ? quote.highMult : 1.0) : quote.highMult;
         state.market.soldThisYear[item.cropId] = sold + 1;
         if (quote.quotaT > 0 && sold + 1 === quote.quotaT) {
           crossedQuota.add(item.cropId);
@@ -3772,8 +3777,7 @@
       }
       for (const cid of crossedQuota) {
         const q = getCropQuote(cid, false);
-        const afterTag = q.afterMult < 1 ? `preço caiu para ${q.afterMult.toFixed(1)}x` : "preço voltou ao normal (1,0x)";
-        showToast(`Cota anual de ${CONFIG.CROPS[cid].name} (${q.quotaT}t) atingida — ${afterTag}!`);
+        showToast(`Cota anual de ${CONFIG.CROPS[cid].name} (${q.quotaT}t) atingida — preço voltou ao normal (1,0x)!`);
       }
 
       // Contratos da cidade (bônus 3x sobre itens entregues ao contrato!)
@@ -7538,10 +7542,12 @@
           const q = getCropQuote(c.id, false);
           const effVal = c.value * q.activeMult;
           const tagCls = q.activeMult >= 1.25 ? "mkt-high" : (q.activeMult < 0.9 ? "mkt-low" : "mkt-norm");
-          const quotaTxt = q.quotaT > 0 ? ` · ${q.soldT}/${q.quotaT}t` : "";
+          const quotaBadge = q.quotaT > 0
+            ? ` <span class="mkt-tag ${q.inQuota ? "mkt-quota-active" : "mkt-quota-done"}">${q.inQuota ? `${q.soldT}/${q.quotaT}` : `${q.quotaT}/${q.quotaT} ✓`}</span>`
+            : "";
           const card = createShopCard(
-            `${cropBadgeHtml(c.id, 22)} ${c.name} <span class="mkt-tag ${tagCls}">${q.activeMult.toFixed(1).replace(".", ",")}x</span>`,
-            `${ico("clock")} ${formatTime(c.grow)} · ${ico("harvest")} ${c.harvest}s · ${ico("coin")} ${formatNum(effVal)}/t${quotaTxt}`,
+            `${cropBadgeHtml(c.id, 22)} ${c.name} <span class="mkt-tag ${tagCls}">${q.activeMult.toFixed(1).replace(".", ",")}x</span>${quotaBadge}`,
+            `${ico("clock")} ${formatTime(c.grow)} · ${ico("harvest")} ${c.harvest}s · ${ico("coin")} ${formatNum(effVal)}`,
             [
               unlocked
                 ? makeBuyBtn(ico("check"), null, true, () => {}, "btn-neutral")
@@ -7615,11 +7621,11 @@
           const curLabel = q.activeMult >= 1.25 ? `ALTA ${q.activeMult.toFixed(1).replace(".", ",")}x` : (q.activeMult < 0.9 ? `BAIXA ${q.activeMult.toFixed(1).replace(".", ",")}x` : `NORMAL 1,0x`);
 
           const quotaLine = q.quotaT > 0
-            ? `Cota ${q.soldT}/${q.quotaT}t · após ${q.quotaT}t: ${q.afterMult < 1 ? `Baixo (${q.afterMult.toFixed(1).replace(".", ",")}x)` : "Normal (1,0x)"}`
+            ? `Cota ${q.inQuota ? `${q.soldT}/${q.quotaT}` : `${q.quotaT}/${q.quotaT} ✓`} · após cota: Normal (1,0x)`
             : `Sem cota especial neste ano`;
 
           const nextTagTxt = nextQ.quotaT > 0
-            ? `${nextQ.highMult.toFixed(1).replace(".", ",")}x até ${nextQ.quotaT}t → ${nextQ.afterMult < 1 ? `Baixo ${nextQ.afterMult.toFixed(1).replace(".", ",")}x` : "Normal 1,0x"}`
+            ? `${nextQ.highMult.toFixed(1).replace(".", ",")}x até ${nextQ.quotaT} → Normal 1,0x`
             : (nextQ.highMult < 0.9 ? `Baixa ${nextQ.highMult.toFixed(1).replace(".", ",")}x` : "Normal 1,0x");
 
           grid.appendChild(createShopCard(
@@ -7850,12 +7856,18 @@
             const q = getCropQuote(c.id, false);
             const effVal = c.value * q.activeMult;
             const tagCls = q.activeMult >= 1.25 ? "mkt-high" : (q.activeMult < 0.9 ? "mkt-low" : "mkt-norm");
+            const quotaPill = q.quotaT > 0
+              ? `<span class="mkt-tag ${q.inQuota ? "mkt-quota-active" : "mkt-quota-done"}">${q.inQuota ? `${q.soldT}/${q.quotaT}` : `${q.quotaT}/${q.quotaT} ✓`}</span>`
+              : "";
             btn.innerHTML = `
-              <div style="display:flex;align-items:center;gap:6px;font-weight:800;font-size:0.8rem;">
-                ${cropBadgeHtml(c.id, 20)}<span>${c.name}</span>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:800;font-size:0.8rem;width:100%;">
+                <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">${cropBadgeHtml(c.id, 20)}<span>${c.name}</span></span>
                 <span class="mkt-tag ${tagCls}">${q.activeMult.toFixed(1).replace(".", ",")}x</span>
               </div>
-              <div style="font-size:0.72rem;color:#6e5a44;display:flex;align-items:center;flex-wrap:wrap;gap:4px;">${ico("coin")} ${formatNum(effVal)} · ${ico("clock")} ${formatTime(c.grow)}${q.quotaT > 0 ? ` · ${q.soldT}/${q.quotaT}t` : ""}</div>`;
+              <div style="font-size:0.72rem;color:#6e5a44;display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;">
+                <span style="display:inline-flex;align-items:center;gap:4px;">${ico("coin")} ${formatNum(effVal)} · ${ico("clock")} ${formatTime(c.grow)}</span>
+                ${quotaPill}
+              </div>`;
             btn.addEventListener("click", () => {
               farm.nextCropId = c.id;
               AudioEngine.playUpgrade();
